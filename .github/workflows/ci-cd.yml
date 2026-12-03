@@ -1,0 +1,60 @@
+name: Pipeline CI/CD y Seguridad
+
+# 1. Disparadores (Triggers): se ejecuta en push a develop y PR a main
+on:
+  push:
+    branches: [ "develop" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-test-deploy:
+    name: Build, Test y DevSecOps
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # --- ANALISIS DE CALIDAD Y SEGURIDAD (PARTE 2) ---
+      - name: Analisis estatico con SonarCloud
+        if: github.event_name == 'pull_request'
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Analisis de vulnerabilidades con Snyk
+        if: github.event_name == 'pull_request'
+        uses: snyk/actions/node@master
+        continue-on-error: false
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=critical
+
+      # --- AUTOMATIZACION DOCKER (PARTE 1) ---
+      - name: Construir imagen Docker
+        run: docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest .
+
+      - name: Ejecutar pruebas unitarias dentro del contenedor
+        run: docker run --rm ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest npm test
+
+      - name: Escanear imagen con Docker Scout
+        uses: docker/scout-action@v1
+        with:
+          command: cves
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
+          only-severities: critical,high
+          exit-code: true
+
+      - name: Iniciar sesion en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publicar imagen en Docker Hub
+        run: docker push ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
