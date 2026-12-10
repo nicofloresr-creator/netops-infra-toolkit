@@ -1,14 +1,18 @@
-name: Pipeline CI/CD y Seguridad
+name: Pipeline CI/CD y Seguridad (Integration Solutions)
 
-# 1. Disparadores (Triggers): se ejecuta en push a develop y PR a main
 on:
   push:
     branches: [ "develop" ]
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
 jobs:
-  build-test-deploy:
+  build-test-security:
     name: Build, Test y DevSecOps
     runs-on: ubuntu-latest
 
@@ -18,7 +22,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # --- ANALISIS DE CALIDAD Y SEGURIDAD (PARTE 2) ---
+      - name: Instalar dependencias y generar reporte de cobertura
+        run: |
+          npm ci
+          npm test -- --coverage
+
       - name: Analisis estatico con SonarCloud
         if: github.event_name == 'pull_request'
         uses: SonarSource/sonarcloud-github-action@master
@@ -35,7 +43,6 @@ jobs:
         with:
           args: --severity-threshold=critical
 
-      # --- AUTOMATIZACION DOCKER (PARTE 1) ---
       - name: Construir imagen Docker
         run: docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest .
 
@@ -58,3 +65,28 @@ jobs:
 
       - name: Publicar imagen en Docker Hub
         run: docker push ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
+
+  deploy-produccion:
+    name: Despliegue Continuo Seguro (Produccion Simulada)
+    needs: build-test-security
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: produccion-simulada
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Pruebas de aceptacion previas al despliegue
+        run: |
+          echo "Ejecutando pruebas de aceptacion (Smoke Tests)..."
+          docker run --rm ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest npm test
+          echo "Pruebas de aceptacion aprobadas."
+
+      - name: Despliegue en entorno de produccion simulado
+        run: |
+          echo "Iniciando despliegue continuo seguro en produccion..."
+          docker run -d --name netops-prod-sim ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest tail -f /dev/null
+          docker ps | grep netops-prod-sim
+          docker rm -f netops-prod-sim
+          echo "Despliegue en produccion verificado exitosamente."
