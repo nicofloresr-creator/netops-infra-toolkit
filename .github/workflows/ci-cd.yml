@@ -61,6 +61,7 @@ jobs:
           command: cves
           image: ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
           only-severities: critical
+          write-comment: false
           exit-code: true
 
       - name: Publicar imagen en Docker Hub
