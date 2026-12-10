@@ -1,0 +1,93 @@
+name: Pipeline CI/CD y Seguridad (Integration Solutions)
+
+on:
+  push:
+    branches: [ "develop" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  build-test-security:
+    name: Build, Test y DevSecOps
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar dependencias y generar reporte de cobertura
+        run: |
+          npm ci
+          npm test -- --coverage
+
+      - name: Analisis estatico con SonarCloud
+        if: github.event_name == 'pull_request'
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Analisis de vulnerabilidades con Snyk
+        if: github.event_name == 'pull_request'
+        uses: snyk/actions/node@master
+        continue-on-error: false
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=critical
+
+      - name: Construir imagen Docker
+        run: docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest .
+
+      - name: Ejecutar pruebas unitarias dentro del contenedor
+        run: docker run --rm ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest npm test
+
+      - name: Iniciar sesion en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Escanear imagen con Docker Scout
+        uses: docker/scout-action@v1
+        with:
+          command: cves
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
+          only-severities: critical
+          write-comment: false
+          exit-code: true
+
+      - name: Publicar imagen en Docker Hub
+        run: docker push ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest
+
+  deploy-produccion:
+    name: Despliegue Continuo Seguro (Produccion Simulada)
+    needs: build-test-security
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: produccion-simulada
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Pruebas de aceptacion previas al despliegue
+        run: |
+          echo "Ejecutando pruebas de aceptacion (Smoke Tests)..."
+          docker run --rm ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest npm test
+          echo "Pruebas de aceptacion aprobadas."
+
+      - name: Despliegue en entorno de produccion simulado
+        run: |
+          echo "Iniciando despliegue continuo seguro en produccion..."
+          docker run -d --name netops-prod-sim ${{ secrets.DOCKERHUB_USERNAME }}/netops-infra-toolkit:latest tail -f /dev/null
+          docker ps | grep netops-prod-sim
+          docker rm -f netops-prod-sim
+          echo "Despliegue en produccion verificado exitosamente."
