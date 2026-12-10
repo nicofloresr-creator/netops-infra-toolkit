@@ -2,7 +2,7 @@ name: Pipeline CI/CD y Seguridad (Integration Solutions)
 
 on:
   push:
-    branches: [ "develop" ]
+    branches: [ "develop", "main" ]
   pull_request:
     branches: [ "main" ]
 
